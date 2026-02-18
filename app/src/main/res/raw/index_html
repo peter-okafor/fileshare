@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FileShare</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <header>
+        <h1>FileShare</h1>
+        <span id="deviceName"></span>
+    </header>
+
+    <main>
+        <!-- Breadcrumb navigation -->
+        <nav id="breadcrumb" class="breadcrumb">
+            <a href="#" data-path="">Home</a>
+        </nav>
+
+        <!-- Upload area -->
+        <div id="uploadArea" class="upload-area">
+            <div class="upload-content">
+                <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="17 8 12 3 7 8"/>
+                    <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+                <p>Drag & drop files here or click to upload</p>
+                <input type="file" id="fileInput" multiple hidden>
+            </div>
+            <div id="uploadProgress" class="upload-progress hidden">
+                <div class="progress-bar">
+                    <div class="progress-fill" id="progressFill"></div>
+                </div>
+                <span id="progressText">Uploading...</span>
+            </div>
+        </div>
+
+        <!-- File list -->
+        <div id="fileList" class="file-list">
+            <div class="loading">Loading files...</div>
+        </div>
+    </main>
+
+    <script src="/app.js"></script>
+</body>
+</html>

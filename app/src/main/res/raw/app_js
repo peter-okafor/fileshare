@@ -1,0 +1,282 @@
+// FileShare Web UI
+
+let currentPath = '';
+
+// Initialize
+document.addEventListener('DOMContentLoaded', () => {
+    loadDeviceInfo();
+    loadFiles('');
+    setupUpload();
+});
+
+// Load device info
+async function loadDeviceInfo() {
+    try {
+        const response = await fetch('/api/info');
+        const result = await response.json();
+        if (result.success) {
+            document.getElementById('deviceName').textContent = result.data.deviceName;
+        }
+    } catch (error) {
+        console.error('Failed to load device info:', error);
+    }
+}
+
+// Load files from directory
+async function loadFiles(path) {
+    currentPath = path;
+    const fileList = document.getElementById('fileList');
+    fileList.innerHTML = '<div class="loading">Loading files...</div>';
+    updateBreadcrumb(path);
+
+    try {
+        const response = await fetch(`/api/files?path=${encodeURIComponent(path)}`);
+        const result = await response.json();
+
+        if (result.success) {
+            renderFiles(result.data);
+        } else {
+            fileList.innerHTML = `<div class="empty-state">Error: ${result.error}</div>`;
+        }
+    } catch (error) {
+        fileList.innerHTML = `<div class="empty-state">Failed to load files</div>`;
+    }
+}
+
+// Render file list
+function renderFiles(files) {
+    const fileList = document.getElementById('fileList');
+
+    if (files.length === 0) {
+        fileList.innerHTML = `
+            <div class="empty-state">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                </svg>
+                <p>This folder is empty</p>
+            </div>
+        `;
+        return;
+    }
+
+    fileList.innerHTML = files.map(file => `
+        <div class="file-item" onclick="${file.isDirectory ? `loadFiles('${file.path}')` : `downloadFile('${file.path}', '${file.name}')`}">
+            ${getFileIcon(file)}
+            <div class="file-name" title="${file.name}">${file.name}</div>
+            <div class="file-info">${file.isDirectory ? 'Folder' : formatSize(file.size)}</div>
+            ${!file.isDirectory ? `
+                <div class="file-actions">
+                    <button class="btn-delete" onclick="event.stopPropagation(); deleteFile('${file.path}')" title="Delete">
+                        &times;
+                    </button>
+                </div>
+            ` : ''}
+        </div>
+    `).join('');
+}
+
+// Get file icon based on type
+function getFileIcon(file) {
+    if (file.isDirectory) {
+        return `<svg class="file-icon folder" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
+        </svg>`;
+    }
+
+    const ext = file.name.split('.').pop().toLowerCase();
+    const mimeType = file.mimeType || '';
+
+    if (mimeType.startsWith('image/') || ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'].includes(ext)) {
+        return `<svg class="file-icon image" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/>
+        </svg>`;
+    }
+
+    if (mimeType.startsWith('video/') || ['mp4', 'mkv', 'avi', 'mov', 'webm'].includes(ext)) {
+        return `<svg class="file-icon video" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/>
+        </svg>`;
+    }
+
+    if (mimeType.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'flac', 'aac'].includes(ext)) {
+        return `<svg class="file-icon audio" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
+        </svg>`;
+    }
+
+    if (['pdf', 'doc', 'docx', 'txt', 'xls', 'xlsx', 'ppt', 'pptx'].includes(ext)) {
+        return `<svg class="file-icon document" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/>
+        </svg>`;
+    }
+
+    return `<svg class="file-icon default" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm4 18H6V4h7v5h5v11z"/>
+    </svg>`;
+}
+
+// Format file size
+function formatSize(bytes) {
+    if (bytes === 0) return '0 B';
+    const k = 1024;
+    const sizes = ['B', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+}
+
+// Update breadcrumb navigation
+function updateBreadcrumb(path) {
+    const breadcrumb = document.getElementById('breadcrumb');
+    const parts = path.split('/').filter(p => p);
+
+    let html = '<a href="#" onclick="loadFiles(\'\'); return false;">Home</a>';
+
+    let currentPathBuild = '';
+    parts.forEach((part, index) => {
+        currentPathBuild += (currentPathBuild ? '/' : '') + part;
+        const isLast = index === parts.length - 1;
+        html += `<span class="separator">/</span>`;
+        if (isLast) {
+            html += `<span>${part}</span>`;
+        } else {
+            html += `<a href="#" onclick="loadFiles('${currentPathBuild}'); return false;">${part}</a>`;
+        }
+    });
+
+    breadcrumb.innerHTML = html;
+}
+
+// Setup upload functionality
+function setupUpload() {
+    const uploadArea = document.getElementById('uploadArea');
+    const fileInput = document.getElementById('fileInput');
+
+    uploadArea.addEventListener('click', () => fileInput.click());
+
+    uploadArea.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        uploadArea.classList.add('dragover');
+    });
+
+    uploadArea.addEventListener('dragleave', () => {
+        uploadArea.classList.remove('dragover');
+    });
+
+    uploadArea.addEventListener('drop', (e) => {
+        e.preventDefault();
+        uploadArea.classList.remove('dragover');
+        const files = e.dataTransfer.files;
+        if (files.length > 0) {
+            uploadFiles(files);
+        }
+    });
+
+    fileInput.addEventListener('change', () => {
+        if (fileInput.files.length > 0) {
+            uploadFiles(fileInput.files);
+        }
+    });
+}
+
+// Upload files
+async function uploadFiles(files) {
+    const progressDiv = document.getElementById('uploadProgress');
+    const progressFill = document.getElementById('progressFill');
+    const progressText = document.getElementById('progressText');
+
+    progressDiv.classList.remove('hidden');
+    progressFill.style.width = '0%';
+
+    const formData = new FormData();
+    for (let i = 0; i < files.length; i++) {
+        formData.append('file' + i, files[i], files[i].name);
+    }
+    formData.append('path', currentPath);
+
+    try {
+        const xhr = new XMLHttpRequest();
+
+        xhr.upload.addEventListener('progress', (e) => {
+            if (e.lengthComputable) {
+                const percent = Math.round((e.loaded / e.total) * 100);
+                progressFill.style.width = percent + '%';
+                progressText.textContent = `Uploading... ${percent}%`;
+            }
+        });
+
+        xhr.addEventListener('load', () => {
+            progressDiv.classList.add('hidden');
+            if (xhr.status === 200) {
+                const result = JSON.parse(xhr.responseText);
+                if (result.success) {
+                    showToast(`Uploaded ${result.data.uploaded.length} file(s)`, 'success');
+                    loadFiles(currentPath);
+                } else {
+                    showToast('Upload failed: ' + result.error, 'error');
+                }
+            } else {
+                showToast('Upload failed', 'error');
+            }
+        });
+
+        xhr.addEventListener('error', () => {
+            progressDiv.classList.add('hidden');
+            showToast('Upload failed', 'error');
+        });
+
+        xhr.open('POST', '/api/upload');
+        xhr.send(formData);
+    } catch (error) {
+        progressDiv.classList.add('hidden');
+        showToast('Upload failed', 'error');
+    }
+}
+
+// Download file
+function downloadFile(path, name) {
+    const a = document.createElement('a');
+    a.href = `/api/download?path=${encodeURIComponent(path)}`;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+}
+
+// Delete file
+async function deleteFile(path) {
+    if (!confirm('Are you sure you want to delete this file?')) {
+        return;
+    }
+
+    try {
+        const formData = new FormData();
+        formData.append('path', path);
+
+        const response = await fetch('/api/delete', {
+            method: 'POST',
+            body: formData
+        });
+
+        const result = await response.json();
+        if (result.success) {
+            showToast('File deleted', 'success');
+            loadFiles(currentPath);
+        } else {
+            showToast('Delete failed: ' + result.error, 'error');
+        }
+    } catch (error) {
+        showToast('Delete failed', 'error');
+    }
+}
+
+// Show toast notification
+function showToast(message, type = '') {
+    const toast = document.createElement('div');
+    toast.className = `toast ${type}`;
+    toast.textContent = message;
+    document.body.appendChild(toast);
+
+    setTimeout(() => {
+        toast.remove();
+    }, 3000);
+}

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FileShare</string>
+    <string name="start_server">Start Server</string>
+    <string name="stop_server">Stop Server</string>
+    <string name="server_running">Server Running</string>
+    <string name="server_stopped">Server Stopped</string>
+    <string name="connect_instruction">Open this URL in your browser:</string>
+    <string name="or_scan_qr">Or scan QR code:</string>
+    <string name="no_wifi">Please connect to WiFi</string>
+    <string name="permission_required">Storage permission required</string>
+    <string name="grant_permission">Grant Permission</string>
+    <string name="notification_channel_name">File Server</string>
+    <string name="notification_title">FileShare Server Running</string>
+    <string name="notification_text">Sharing files at %1$s</string>
+</resources>
