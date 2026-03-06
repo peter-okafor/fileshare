@@ -10,16 +10,22 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.fileshare.databinding.ActivityMainBinding
 import com.fileshare.server.FileServerService
 import com.fileshare.utils.NetworkUtils
+import com.fileshare.utils.NotificationHelper
+import com.fileshare.utils.TransferManager
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import com.google.zxing.common.BitMatrix
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
@@ -58,8 +64,44 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        NotificationHelper.createChannels(this)
         setupUI()
         checkInitialState()
+        observeTransfers()
+    }
+
+    private fun observeTransfers() {
+        lifecycleScope.launch {
+            TransferManager.state.collectLatest { state ->
+                updateTransferUI(state)
+            }
+        }
+    }
+
+    private fun updateTransferUI(state: com.fileshare.utils.TransferState) {
+        // Update stats
+        binding.tvUploadCount.text = state.totalUploads.toString()
+        binding.tvDownloadCount.text = state.totalDownloads.toString()
+
+        // Update active transfer progress
+        if (state.activeTransfers.isNotEmpty()) {
+            binding.transferProgressCard.visibility = View.VISIBLE
+            val transfer = state.activeTransfers.first()
+            binding.tvTransferFileName.text = transfer.fileName
+            binding.transferProgressBar.progress = transfer.progress
+            binding.tvTransferProgress.text = "${transfer.progress}%"
+            binding.tvTransferType.text = if (transfer.isUpload) "Uploading" else "Downloading"
+
+            // Show remaining transfers count if more than one
+            if (state.activeTransfers.size > 1) {
+                binding.tvQueueCount.visibility = View.VISIBLE
+                binding.tvQueueCount.text = "+${state.activeTransfers.size - 1} more"
+            } else {
+                binding.tvQueueCount.visibility = View.GONE
+            }
+        } else {
+            binding.transferProgressCard.visibility = View.GONE
+        }
     }
 
     private fun setupUI() {
@@ -151,6 +193,7 @@ class MainActivity : AppCompatActivity() {
         stopService(Intent(this, FileServerService::class.java))
         isServerRunning = false
         serverService = null
+        TransferManager.resetStats()
         updateUI()
     }
 

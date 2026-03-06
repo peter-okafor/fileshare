@@ -2,7 +2,11 @@ package com.fileshare.server
 
 import android.content.Context
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.webkit.MimeTypeMap
+import com.fileshare.utils.NotificationHelper
+import com.fileshare.utils.TransferManager
 import com.google.gson.Gson
 import fi.iki.elonen.NanoHTTPD
 import java.io.File
@@ -11,6 +15,7 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 class FileServer(
     private val context: Context,
@@ -19,6 +24,7 @@ class FileServer(
 
     private val gson = Gson()
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     data class FileItem(
         val name: String,
@@ -151,14 +157,33 @@ class FileServer(
             return jsonResponse(ApiResponse<Any>(false, error = "File not found"))
         }
 
+        val transferId = UUID.randomUUID().toString()
+        val fileSize = file.length()
+        val fileName = file.name
+
+        // Start tracking download (file leaving device)
+        TransferManager.startTransfer(transferId, fileName, fileSize, isUpload = false)
+
         val mimeType = getMimeType(file.name) ?: "application/octet-stream"
-        val fis = FileInputStream(file)
+        val trackingInputStream = TrackingInputStream(
+            FileInputStream(file),
+            fileSize,
+            onProgress = { transferred ->
+                TransferManager.updateProgress(transferId, transferred)
+            },
+            onComplete = {
+                TransferManager.completeTransfer(transferId)
+                mainHandler.post {
+                    NotificationHelper.showDownloadCompleteNotification(context, fileName)
+                }
+            }
+        )
 
         val response = newFixedLengthResponse(
             Response.Status.OK,
             mimeType,
-            fis,
-            file.length()
+            trackingInputStream,
+            fileSize
         )
         response.addHeader("Content-Disposition", "attachment; filename=\"${file.name}\"")
         return response
@@ -195,14 +220,40 @@ class FileServer(
                 val originalName = params[paramName]?.firstOrNull() ?: "uploaded_file"
                 val tempFile = File(tempFilePath)
                 val destFile = File(targetDir, originalName)
+                val fileSize = tempFile.length()
+                val transferId = UUID.randomUUID().toString()
 
+                // Start tracking upload (file coming to device)
+                TransferManager.startTransfer(transferId, originalName, fileSize, isUpload = true)
+
+                var transferred = 0L
                 tempFile.inputStream().use { input ->
                     FileOutputStream(destFile).use { output ->
-                        input.copyTo(output)
+                        val buffer = ByteArray(8192)
+                        var bytesRead: Int
+                        while (input.read(buffer).also { bytesRead = it } != -1) {
+                            output.write(buffer, 0, bytesRead)
+                            transferred += bytesRead
+                            TransferManager.updateProgress(transferId, transferred)
+                        }
                     }
                 }
                 tempFile.delete()
                 uploadedFiles.add(originalName)
+
+                // Complete transfer
+                TransferManager.completeTransfer(transferId)
+            }
+        }
+
+        // Send notification for completed uploads
+        if (uploadedFiles.isNotEmpty()) {
+            mainHandler.post {
+                if (uploadedFiles.size == 1) {
+                    NotificationHelper.showUploadCompleteNotification(context, uploadedFiles.first())
+                } else {
+                    NotificationHelper.showMultipleUploadsCompleteNotification(context, uploadedFiles.size)
+                }
             }
         }
 
@@ -249,5 +300,55 @@ class FileServer(
             "application/json",
             gson.toJson(response)
         )
+    }
+
+    /**
+     * InputStream wrapper that tracks read progress
+     */
+    private class TrackingInputStream(
+        private val inputStream: FileInputStream,
+        private val totalSize: Long,
+        private val onProgress: (Long) -> Unit,
+        private val onComplete: () -> Unit
+    ) : java.io.InputStream() {
+
+        private var transferred: Long = 0
+        private var lastReportedProgress: Long = 0
+        private val reportThreshold = totalSize / 100 // Report every 1%
+
+        override fun read(): Int {
+            val byte = inputStream.read()
+            if (byte != -1) {
+                transferred++
+                reportProgress()
+            } else {
+                onComplete()
+            }
+            return byte
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val bytesRead = inputStream.read(b, off, len)
+            if (bytesRead > 0) {
+                transferred += bytesRead
+                reportProgress()
+            } else if (bytesRead == -1) {
+                onComplete()
+            }
+            return bytesRead
+        }
+
+        private fun reportProgress() {
+            if (transferred - lastReportedProgress >= reportThreshold || transferred == totalSize) {
+                lastReportedProgress = transferred
+                onProgress(transferred)
+            }
+        }
+
+        override fun close() {
+            inputStream.close()
+        }
+
+        override fun available(): Int = inputStream.available()
     }
 }
